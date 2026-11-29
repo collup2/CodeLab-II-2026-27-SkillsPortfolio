@@ -1,24 +1,23 @@
 import os
 import tkinter as tk
 from dataclasses import dataclass
-from tkinter import font as tkfont
-from tkinter import messagebox
+from tkinter import font as tkfont, messagebox, simpledialog
 
-from PIL import Image, ImageDraw, ImageFilter, ImageTk # needs pillow installed
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
-DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studentMarks.txt") # marks file sits next to this script
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studentMarks.txt")
 
-MAX_COURSEWORK = 60 # 3 coursework marks out of 20 + 100-mark exam = 160 total
+MAX_COURSEWORK = 60
 MAX_EXAM = 100
 MAX_TOTAL = MAX_COURSEWORK + MAX_EXAM
 
 WINDOW_W = 1000
 WINDOW_H = 620
-CARD_BOX = (30, 48, 970, 590) # main card edges
-PANEL_BOX = (330, 78, 940, 560) # lighter panel on the right for results
-SCALE = 3 # draw bigger then shrink so edges aren't jagged
+CARD_BOX = (30, 48, 970, 590)
+PANEL_BOX = (330, 78, 940, 560)
+SCALE = 3
 
-BG = "#0b0b0d" # main colours
+BG = "#0b0b0d"
 CARD_TOP = "#c6b8fc"
 CARD_BOTTOM = "#8d6ff1"
 PANEL = "#e6dfff"
@@ -49,11 +48,11 @@ class Student:
       return self.coursework + self.exam
 
    @property
-   def percentage(self): # out of 160 total marks
+   def percentage(self):
       return self.total / MAX_TOTAL * 100
 
    @property
-   def grade(self): # grade boundaries: A 70+, B 60+, C 50+, D 40+, else F
+   def grade(self):
       pct = self.percentage
       if pct >= 70:
          return "A"
@@ -76,20 +75,24 @@ class Student:
          ("Grade", self.grade),
       ]
 
-def loadStudents(path): # parse studentMarks.txt and collect warnings for bad rows
+   def toLine(self):
+      c1, c2, c3 = self.coursework_marks
+      return f"{self.code},{self.name},{c1},{c2},{c3},{self.exam}"
+
+def loadStudents(path):
    students = []
    warnings = []
    with open(path, "r", encoding="utf-8") as file:
       lines = [line.strip() for line in file if line.strip()]
    if not lines:
       raise ValueError("The file is empty.")
-   try: # first line is expected to be the student count
+   try:
       declared_count = int(lines[0])
    except ValueError:
       raise ValueError("First line must be the number of students.")
    for line_number, line in enumerate(lines[1:], start=2):
       parts = [part.strip() for part in line.split(",")]
-      if len(parts) != 6: # skip malformed lines instead of crashing
+      if len(parts) != 6:
          warnings.append(f"Line {line_number}: expected 6 fields, skipped.")
          continue
       try:
@@ -99,13 +102,18 @@ def loadStudents(path): # parse studentMarks.txt and collect warnings for bad ro
          warnings.append(f"Line {line_number}: marks must be numbers, skipped.")
          continue
       students.append(Student(parts[0], parts[1], marks, exam))
-   if len(students) != declared_count: # header count mismatch isn't fatal, just warn
+   if len(students) != declared_count:
       warnings.append(
          f"Header says {declared_count} students but {len(students)} were loaded."
       )
    return students, warnings
 
-def blend(colour_a, colour_b, t): # mix two hex colours based on t (0 to 1)
+def saveStudents(path, students):
+   lines = [str(len(students))] + [s.toLine() for s in students]
+   with open(path, "w", encoding="utf-8") as file:
+      file.write("\n".join(lines) + "\n")
+
+def blend(colour_a, colour_b, t):
    a = [int(colour_a[i:i + 2], 16) for i in (1, 3, 5)]
    b = [int(colour_b[i:i + 2], 16) for i in (1, 3, 5)]
    return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(a, b))
@@ -115,7 +123,7 @@ def roundedMask(size, box, radius):
    ImageDraw.Draw(mask).rounded_rectangle([v * SCALE for v in box], radius * SCALE, fill=255)
    return mask
 
-def makeBackground(): # build dark backdrop, glow, card gradient and results panel
+def makeBackground():
    size = (WINDOW_W * SCALE, WINDOW_H * SCALE)
    glow = Image.new("RGB", (WINDOW_W, WINDOW_H), BG)
    ImageDraw.Draw(glow).ellipse((-130, 100, 110, 400), fill="#2a2145")
@@ -140,7 +148,7 @@ class StudentManagerApp:
       self.images = []
       self.root.title("Student Manager")
       self.root.resizable(False, False)
-      x = (root.winfo_screenwidth() - WINDOW_W) // 2 # centre window on screen
+      x = (root.winfo_screenwidth() - WINDOW_W) // 2
       y = max(0, (root.winfo_screenheight() - WINDOW_H) // 2 - 30)
       self.root.geometry(f"{WINDOW_W}x{WINDOW_H}+{x}+{y}")
       self.canvas = tk.Canvas(root, width=WINDOW_W, height=WINDOW_H, bg=BG, highlightthickness=0)
@@ -151,22 +159,26 @@ class StudentManagerApp:
       self.background = makeBackground()
       self.images.append(ImageTk.PhotoImage(self.background))
       self.canvas.create_image(0, 0, image=self.images[0], anchor="nw")
-      self.text(56, 106, "Students", 44, style="bold") # left column: title, buttons and search input
-      self.text(58, 142, "Student Manager", 16, SOFT_INK)
-      self.button((56, 174, 304, 220), "1. View all students", self.showAll, "all")
-      self.text(60, 250, "2. Find a student by name or ID", 13, SOFT_INK)
-      self.canvas.create_image(56, 266, anchor="nw", image=self.shape((56, 266, 304, 312), PANEL))
-      self.search_entry = tk.Entry(root, font=(self.family, -16), bg=PANEL, fg=INK,
+      self.text(56, 78, "Students", 38, style="bold")
+      self.text(58, 110, "Student Manager", 14, SOFT_INK)
+      self.button((56, 134, 304, 170), "1. View all students", lambda: self.renderTable(self.students), "all")
+      self.text(60, 178, "2. Find student (name or ID)", 12, SOFT_INK)
+      self.canvas.create_image(56, 194, anchor="nw", image=self.shape((56, 194, 304, 230), PANEL))
+      self.search_entry = tk.Entry(root, font=(self.family, -15), bg=PANEL, fg=INK,
                                    insertbackground=INK, relief="flat", bd=0, highlightthickness=0)
-      self.canvas.create_window(74, 289, window=self.search_entry, anchor="w", width=212)
+      self.canvas.create_window(72, 212, window=self.search_entry, anchor="w", width=216)
       self.search_entry.bind("<Return>", lambda event: self.showIndividual())
-      self.button((56, 320, 304, 366), "Search", self.showIndividual, "search")
-      self.button((56, 396, 304, 442), "3. Highest total score", self.showHighest, "high")
-      self.button((56, 450, 304, 496), "4. Lowest total score", self.showLowest, "low")
-      self.button((56, 514, 304, 560), "Quit", self.root.destroy, "quit")
+      self.button((56, 236, 304, 272), "Search", self.showIndividual, "search")
+      self.button((56, 282, 304, 318), "3. Highest total score", self.showHighest, "high")
+      self.button((56, 324, 304, 360), "4. Lowest total score", self.showLowest, "low")
+      self.button((56, 370, 304, 406), "5. Sort student records", self.sortRecords, "sort")
+      self.button((56, 412, 304, 448), "6. Add a student record", self.addStudent, "add")
+      self.button((56, 454, 304, 490), "7. Delete a student record", self.deleteStudent, "delete")
+      self.button((56, 496, 304, 532), "8. Update a student record", self.updateStudent, "update")
+      self.button((56, 538, 304, 570), "Quit", self.root.destroy, "quit")
       self.output = tk.Text(root, wrap="none", font=(mono, -13), bg=PANEL, fg=INK, relief="flat",
                             bd=0, highlightthickness=0, spacing1=3, spacing3=3, cursor="arrow",
-                            state="disabled", yscrollcommand=self.moveThumb) # locked except while updating text
+                            state="disabled", yscrollcommand=self.moveThumb)
       self.canvas.create_window(346, 94, window=self.output, anchor="nw", width=570, height=450)
       self.thumb = self.canvas.create_line(928, 98, 928, 540, fill="#8470cc", width=5,
                                            capstyle="round", state="hidden")
@@ -181,10 +193,10 @@ class StudentManagerApp:
       self.lock()
 
    def text(self, x, y, content, size, colour=INK, anchor="w", style="normal", **options):
-      font = (self.family, -size, style) # negative size means pixels
+      font = (self.family, -size, style)
       return self.canvas.create_text(x, y, text=content, font=font, fill=colour, anchor=anchor, **options)
 
-   def shape(self, box, fill, outline=None): # crop card behind shape so transparency blends cleanly
+   def shape(self, box, fill, outline=None):
       x0, y0, x1, y1 = box
       w, h = x1 - x0, y1 - y0
       big = self.background.crop(box).resize((w * SCALE, h * SCALE)).convert("RGBA")
@@ -193,19 +205,14 @@ class StudentManagerApp:
          (0, 0, w * SCALE - 1, h * SCALE - 1), h * SCALE // 2, fill=fill, outline=outline, width=SCALE)
       big.alpha_composite(layer)
       image = ImageTk.PhotoImage(big.resize((w, h), Image.LANCZOS))
-      self.images.append(image) # keep reference or tk garbage-collects the image
+      self.images.append(image)
       return image
 
-   def pill(self, box, label):
-      self.canvas.create_image(box[0], box[1], anchor="nw",
-                               image=self.shape(box, (30, 15, 70, 55), (30, 15, 70, 110)))
-      self.text((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, label, 14, anchor="center")
-
-   def button(self, box, label, command, tag): # rounded button on canvas with hover state
+   def button(self, box, label, command, tag):
       normal = self.shape(box, (30, 15, 70, 45))
       hover = self.shape(box, (30, 15, 70, 90))
       item = self.canvas.create_image(box[0], box[1], anchor="nw", image=normal, tags=tag)
-      self.text((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, label, 15,
+      self.text((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, label, 13,
                 anchor="center", style="bold", tags=tag)
       self.canvas.tag_bind(tag, "<Enter>", lambda e: (self.canvas.itemconfig(item, image=hover),
                                                      self.canvas.config(cursor="hand2")))
@@ -213,7 +220,7 @@ class StudentManagerApp:
                                                      self.canvas.config(cursor="")))
       self.canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e: command())
 
-   def moveThumb(self, first, last): # hide custom scrollbar thumb when everything fits
+   def moveThumb(self, first, last):
       first, last = float(first), float(last)
       self.canvas.coords(self.thumb, 928, 98 + 442 * first, 928, 98 + 442 * last)
       self.canvas.itemconfig(self.thumb, state="hidden" if last - first >= 1 else "normal")
@@ -235,13 +242,15 @@ class StudentManagerApp:
          self.write(f"{value}\n", tag)
       self.write("\n")
 
-   def showAll(self):
+   def renderTable(self, records, title=None):
       self.clear()
-      header = f"{'ID':<8}{'Name':<22}{'Coursework':>12}{'Exam':>9}{'Overall %':>11}  Grade\n" # keep widths aligned with row format
+      if title:
+         self.write(f"{title}\n\n", "heading")
+      header = f"{'ID':<8}{'Name':<22}{'Coursework':>12}{'Exam':>9}{'Overall %':>11}  Grade\n"
       line = "─" * 69 + "\n"
       self.write(header, "heading")
       self.write(line, "muted")
-      for s in self.students:
+      for s in records:
          row = (
             f"{s.code:<8}{s.name:<22}"
             f"{f'{s.coursework} / {MAX_COURSEWORK}':>12}"
@@ -250,10 +259,10 @@ class StudentManagerApp:
          )
          self.write(row)
          self.write(f"{s.grade}\n", f"grade{s.grade}")
-      average = sum(s.percentage for s in self.students) / len(self.students)
+      average = sum(s.percentage for s in records) / len(records) if records else 0.0
       self.write(line, "muted")
       self.write(f"{'Total students in class':<26}", "muted")
-      self.write(f"{len(self.students)}\n")
+      self.write(f"{len(records)}\n")
       self.write(f"{'Average percentage':<26}", "muted")
       self.write(f"{average:.1f}%\n")
       self.lock()
@@ -264,7 +273,7 @@ class StudentManagerApp:
       if not query:
          messagebox.showwarning("Search", "Please enter a student name or ID.")
          return
-      matches = [ # exact ID match or case-insensitive substring on name
+      matches = [
          s for s in self.students if query == s.code.lower() or query in s.name.lower()
       ]
       self.clear()
@@ -274,7 +283,7 @@ class StudentManagerApp:
          self.writeStudent(s)
       self.lock()
 
-   def showExtreme(self, title, pick, key): # collect all tied students at the min/max score
+   def showExtreme(self, title, pick, key):
       target = key(pick(self.students, key=key))
       winners = [s for s in self.students if key(s) == target]
       self.clear()
@@ -289,10 +298,169 @@ class StudentManagerApp:
    def showLowest(self):
       self.showExtreme("Student with the lowest total score", min, lambda s: s.total)
 
+   def sortRecords(self):
+      order = simpledialog.askstring(
+         "Sort Records",
+         "Sort order: type 'asc' (ascending) or 'desc' (descending):"
+      )
+      if order is None:
+         return
+      choice = order.strip().lower()
+      if choice not in ("asc", "desc", "ascending", "descending"):
+         messagebox.showwarning("Sort Records", "Please enter 'asc' or 'desc'.")
+         return
+      reverse = choice in ("desc", "descending")
+      sorted_list = sorted(self.students, key=lambda s: s.total, reverse=reverse)
+      direction = "Descending" if reverse else "Ascending"
+      self.renderTable(sorted_list, f"Sorted by Total Score ({direction})")
+
+   def promptMarks(self):
+      raw = simpledialog.askstring(
+         "Marks",
+         f"Enter 3 coursework marks (0-20 each) and exam mark (0-{MAX_EXAM})\nseparated by commas (e.g. 15, 18, 16, 75):"
+      )
+      if raw is None:
+         return None
+      parts = [p.strip() for p in raw.split(",")]
+      if len(parts) != 4:
+         messagebox.showwarning("Invalid Marks", "Enter exactly 4 numbers separated by commas.")
+         return None
+      try:
+         c1, c2, c3, exam = (int(p) for p in parts)
+      except ValueError:
+         messagebox.showwarning("Invalid Marks", "All marks must be whole numbers.")
+         return None
+      if any(m < 0 or m > 20 for m in (c1, c2, c3)) or not (0 <= exam <= MAX_EXAM):
+         messagebox.showwarning("Invalid Marks", f"Coursework marks must be 0-20 and exam 0-{MAX_EXAM}.")
+         return None
+      return [c1, c2, c3], exam
+
+   def persist(self):
+      saveStudents(DATA_FILE, self.students)
+
+   def addStudent(self):
+      code = simpledialog.askstring("Add Student", "Enter Student ID:")
+      if code is None:
+         return
+      code = code.strip()
+      if not code:
+         messagebox.showwarning("Add Student", "Student ID cannot be empty.")
+         return
+      if any(s.code.lower() == code.lower() for s in self.students):
+         messagebox.showwarning("Add Student", f"A student with ID '{code}' already exists.")
+         return
+      name = simpledialog.askstring("Add Student", "Enter Student Name:")
+      if name is None:
+         return
+      name = name.strip()
+      if not name:
+         messagebox.showwarning("Add Student", "Student name cannot be empty.")
+         return
+      result = self.promptMarks()
+      if result is None:
+         return
+      marks, exam = result
+      new_student = Student(code, name, marks, exam)
+      self.students.append(new_student)
+      self.persist()
+      self.clear()
+      self.write("Added student record:\n\n", "heading")
+      self.writeStudent(new_student)
+      self.lock()
+
+   def findByNameOrId(self, prompt_text):
+      term = simpledialog.askstring("Select Student", prompt_text)
+      if term is None:
+         return None
+      query = term.strip().lower()
+      if not query:
+         messagebox.showwarning("Select Student", "Please enter a name or student ID.")
+         return None
+      matches = [s for s in self.students if query == s.code.lower() or query in s.name.lower()]
+      if not matches:
+         messagebox.showinfo("Not Found", f"No student matching '{term.strip()}'.")
+         return None
+      if len(matches) > 1:
+         exact_id = [s for s in matches if query == s.code.lower()]
+         if len(exact_id) == 1:
+            return exact_id[0]
+         names = ", ".join(f"{s.name} ({s.code})" for s in matches)
+         messagebox.showinfo("Multiple Matches", f"Multiple matches found: {names}\nBe more specific.")
+         return None
+      return matches[0]
+
+   def deleteStudent(self):
+      target = self.findByNameOrId("Enter student name or ID to delete:")
+      if target is None:
+         return
+      confirm = messagebox.askyesno("Confirm Delete", f"Delete {target.name} ({target.code})?")
+      if not confirm:
+         return
+      self.students.remove(target)
+      self.persist()
+      self.clear()
+      self.write(f"Deleted {target.name} ({target.code}) and updated studentMarks.txt.\n", "heading")
+      self.lock()
+
+   def updateStudent(self):
+      target = self.findByNameOrId("Enter student name or ID to update:")
+      if target is None:
+         return
+      choice = simpledialog.askstring(
+         "Update Field",
+         f"Updating {target.name} ({target.code})\nChoose field to update:\n"
+         "1. Name\n2. Student ID\n3. Coursework marks (3 marks)\n4. Exam mark\n5. All marks"
+      )
+      if choice is None:
+         return
+      pick = choice.strip().lower()
+      if pick in ("1", "name"):
+         val = simpledialog.askstring("Update Name", "Enter new name:", initialvalue=target.name)
+         if val and val.strip():
+            target.name = val.strip()
+      elif pick in ("2", "id", "student id"):
+         val = simpledialog.askstring("Update ID", "Enter new Student ID:", initialvalue=target.code)
+         if val and val.strip():
+            target.code = val.strip()
+      elif pick in ("3", "coursework"):
+         raw = simpledialog.askstring("Update Coursework", "Enter 3 coursework marks (0-20 each) separated by commas:")
+         if raw is None:
+            return
+         parts = [p.strip() for p in raw.split(",")]
+         if len(parts) != 3:
+            messagebox.showwarning("Invalid Input", "Enter 3 numbers separated by commas.")
+            return
+         try:
+            marks = [int(p) for p in parts]
+         except ValueError:
+            messagebox.showwarning("Invalid Input", "Coursework marks must be whole numbers.")
+            return
+         if any(m < 0 or m > 20 for m in marks):
+            messagebox.showwarning("Invalid Input", "Each coursework mark must be 0-20.")
+            return
+         target.coursework_marks = marks
+      elif pick in ("4", "exam"):
+         val = simpledialog.askinteger("Update Exam", f"Enter new exam mark (0-{MAX_EXAM}):", minvalue=0, maxvalue=MAX_EXAM)
+         if val is not None:
+            target.exam = val
+      elif pick in ("5", "all", "all marks"):
+         res = self.promptMarks()
+         if res is None:
+            return
+         target.coursework_marks, target.exam = res
+      else:
+         messagebox.showwarning("Update Student", "Invalid option selected.")
+         return
+      self.persist()
+      self.clear()
+      self.write("Updated student record:\n\n", "heading")
+      self.writeStudent(target)
+      self.lock()
+
 def main():
    root = tk.Tk()
    root.withdraw()
-   try: # load data first so we don't flash an empty window on error
+   try:
       students, warnings = loadStudents(DATA_FILE)
    except FileNotFoundError:
       messagebox.showerror("File not found", f"Could not find:\n{DATA_FILE}")
