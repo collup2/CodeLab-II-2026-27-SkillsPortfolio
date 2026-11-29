@@ -1,12 +1,15 @@
 import random
 import tkinter as tk
+from tkinter import font as tkfont
 
-TOTAL_QUESTIONS = 10 # Game settings: number of questions, points per attempt and feedback delay
+from PIL import Image, ImageDraw, ImageFilter, ImageTk # needs pillow installed
+
+TOTAL_QUESTIONS = 10 # quiz length, points and pause between questions
 POINTS_FIRST_ATTEMPT = 10
 POINTS_SECOND_ATTEMPT = 5
 FEEDBACK_DELAY_MS = 1300
 
-DIFFICULTY_RANGES = { # Lowest and highest number used for each difficulty level
+DIFFICULTY_RANGES = { # number ranges per difficulty
    "Easy": (0, 9),
    "Moderate": (10, 99),
    "Advanced": (1000, 9999),
@@ -18,464 +21,302 @@ DIFFICULTY_DESCRIPTIONS = {
    "Advanced": "4 digit numbers",
 }
 
-WINDOW_W = 520
-WINDOW_H = 440
-PROGRESS_W = 440
+WINDOW_W = 460
+WINDOW_H = 620
+CARD_BOX = (40, 64, 420, 580) # main card edges
+SCALE = 3 # draw bigger then shrink so edges aren't jagged
 
-BG = "#1e1e2e" # Colour palette used across the whole interface
-CARD = "#2a2a3d"
-ENTRY_BG = "#33334d"
-ENTRY_BORDER = "#44445f"
-TEXT = "#e6e6f0"
-MUTED = "#9aa0b8"
-ACCENT = "#7aa2f7"
-ACCENT_HOVER = "#93b4ff"
-GREEN = "#7ed99b"
-RED = "#f7768e"
-AMBER = "#e0af68"
-DISABLED = "#3a3a52"
+BG = "#0b0b0d" # main colours
+CARD_TOP = "#c6b8fc"
+CARD_BOTTOM = "#8d6ff1"
+FIELD = "#dcd3fe"
+INK = "#0e0b16"
+SOFT_INK = "#2f2550"
+GREEN = "#0b4a2a"
+RED = "#7a0c24"
+CONFETTI_COLOURS = ["#ffd75e", "#ffffff", "#2f2550", "#7ed99b", "#f7768e"]
 
-FONT = "Helvetica"
-
-DIFFICULTY_COLOURS = { # Button colour and hover colour for each difficulty
-   "Easy": ("#4caf7d", "#63c593"),
-   "Moderate": ("#e0af68", "#f0c27f"),
-   "Advanced": ("#f7768e", "#ff90a4"),
-}
-
-GRADE_COLOURS = {
-   "A+": "#ffd75e",
-   "A": GREEN,
-   "B": GREEN,
-   "C": AMBER,
-   "D": AMBER,
-   "F": RED,
-}
-
-CONFETTI_COLOURS = ["#ffd75e", "#7aa2f7", "#f7768e", "#7ed99b", "#bb9af7", "#e0af68"]
-
-def randomInt(difficulty): # Return a random number within the range for the chosen difficulty
+def randomInt(difficulty):
    low, high = DIFFICULTY_RANGES[difficulty]
    return random.randint(low, high)
 
 def decideOperation():
    return random.choice(["+", "-"])
 
-def gradeFor(score): # Convert a score out of 100 into a letter grade
-   if score >= 90:
-      return "A+"
-   if score >= 80:
-      return "A"
-   if score >= 70:
-      return "B"
-   if score >= 60:
-      return "C"
-   if score >= 50:
-      return "D"
+def gradeFor(score):
+   for minimum, grade in ((90, "A+"), (80, "A"), (70, "B"), (60, "C"), (50, "D")):
+      if score >= minimum:
+         return grade
    return "F"
 
-def blend(colour_a, colour_b, t): # Mix two hex colours; t=0 gives the first colour, t=1 gives the second
-   a = [int(colour_a[i:i + 2], 16) for i in (1, 3, 5)]
-   b = [int(colour_b[i:i + 2], 16) for i in (1, 3, 5)]
-   mixed = [int(a[i] + (b[i] - a[i]) * t) for i in range(3)]
+def rgb(colour):
+   return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+
+def blend(colour_a, colour_b, t): # mix two hex colours based on t (0 to 1)
+   mixed = [int(a + (b - a) * t) for a, b in zip(rgb(colour_a), rgb(colour_b))]
    return "#%02x%02x%02x" % tuple(mixed)
 
-class FlatButton(tk.Label): # Custom button built from a Label so colours and hover work on every operating system
+def scaled(box):
+   return [v * SCALE for v in box]
 
-   def __init__(self, parent, text, command, bg, hover, fg=BG, width=30, font=None):
-      super().__init__(
-         parent,
-         text=text,
-         bg=bg,
-         fg=fg,
-         width=width,
-         pady=9,
-         font=font or (FONT, 12, "bold"),
-         cursor="hand2",
-      )
-      self.command = command
-      self.base = bg
-      self.hover = hover
-      self.base_fg = fg
-      self.enabled = True
-      self.bind("<Enter>", self.onEnter)
-      self.bind("<Leave>", self.onLeave)
-      self.bind("<ButtonRelease-1>", self.onClick)
+def roundedMask(size, box, radius):
+   mask = Image.new("L", size, 0)
+   ImageDraw.Draw(mask).rounded_rectangle(scaled(box), radius * SCALE, fill=255)
+   return mask
 
-   def onEnter(self, event):
-      if self.enabled:
-         self.config(bg=self.hover)
+def gradient(size, top, bottom, y0, y1):
+   image = Image.new("RGB", size, top)
+   draw = ImageDraw.Draw(image)
+   for y in range(size[1]):
+      t = min(1, max(0, (y / SCALE - y0) / (y1 - y0)))
+      draw.line([(0, y), (size[0], y)], fill=blend(top, bottom, t))
+   return image
 
-   def onLeave(self, event):
-      self.config(bg=self.base if self.enabled else DISABLED)
-
-   def onClick(self, event):
-      if self.enabled and self.command:
-         self.command()
-
-   def setEnabled(self, enabled): # Grey the button out or restore its normal colours
-      self.enabled = enabled
-      self.config(
-         bg=self.base if enabled else DISABLED,
-         fg=self.base_fg if enabled else MUTED,
-         cursor="hand2" if enabled else "arrow",
-      )
+def makeBackground(): # build the dark backdrop, glow and card gradient
+   size = (WINDOW_W * SCALE, WINDOW_H * SCALE)
+   glow = Image.new("RGB", (WINDOW_W, WINDOW_H), BG)
+   ImageDraw.Draw(glow).ellipse((-130, 100, 110, 400), fill="#2a2145")
+   image = glow.filter(ImageFilter.GaussianBlur(60)).resize(size)
+   top, bottom = CARD_BOX[1], CARD_BOX[3]
+   image.paste(Image.new("RGB", size, "#7c68b8"), (0, 0), roundedMask(size, (56, 46, 404, 140), 26))
+   card = gradient(size, CARD_TOP, CARD_BOTTOM, top, bottom)
+   image.paste(card, (0, 0), roundedMask(size, CARD_BOX, 30))
+   return image.convert("RGBA").resize((WINDOW_W, WINDOW_H), Image.LANCZOS)
 
 class MathsQuiz:
 
-   def __init__(self, root): # Set up the window, container frame and game state, then show the menu
+   def __init__(self, root):
       self.root = root
       self.root.title("Maths Quiz")
-      self.root.configure(bg=BG)
       self.root.resizable(False, False)
-      self.centreWindow()
-      self.container = tk.Frame(self.root, bg=BG, padx=20, pady=20)
-      self.container.pack(fill="both", expand=True)
+      x = (root.winfo_screenwidth() - WINDOW_W) // 2 # centre window on screen
+      y = max(0, (root.winfo_screenheight() - WINDOW_H) // 2 - 30)
+      self.root.geometry(f"{WINDOW_W}x{WINDOW_H}+{x}+{y}")
+      self.canvas = tk.Canvas(root, width=WINDOW_W, height=WINDOW_H, bg=BG, highlightthickness=0)
+      self.canvas.pack()
+      families = set(tkfont.families(root))
+      self.family = next((f for f in ("Inter", "Segoe UI", "Helvetica Neue") if f in families), "Helvetica")
+      self.thin = next((f for f in ("Inter Light", "Segoe UI Light") if f in families), self.family)
+      self.background = makeBackground()
+      self.background_photo = ImageTk.PhotoImage(self.background)
+      self.shapes = {} # cache drawn shapes so we don't remake them every time
+      self.jobs = [] # track scheduled timers so we can cancel on screen change
+      self.entry = None
       self.difficulty = None
       self.score = 0
       self.question_number = 0
       self.attempt = 1
-      self.num1 = 0
-      self.num2 = 0
-      self.operator = "+"
       self.correct_answer = 0
-      self.locked = False
-      self.progress_current = 0.0
-      self.progress_target = 0.0
-      self.progress_running = False
+      self.locked = True
+      self.root.bind("<Return>", lambda event: self.submitAnswer())
       self.displayMenu()
 
-   def centreWindow(self):
-      self.root.update_idletasks()
-      x = (self.root.winfo_screenwidth() - WINDOW_W) // 2
-      y = (self.root.winfo_screenheight() - WINDOW_H) // 2
-      self.root.geometry(f"{WINDOW_W}x{WINDOW_H}+{x}+{y}")
+   def later(self, delay, action): # save timer id so it gets cleared if user leaves screen
+      self.jobs.append(self.root.after(delay, action))
 
-   def fadeIn(self, step=0):
-      alpha = min(1.0, step / 8)
-      try:
-         self.root.attributes("-alpha", alpha)
-      except tk.TclError:
-         return
-      if alpha < 1.0:
-         self.root.after(20, lambda: self.fadeIn(step + 1))
+   def newScreen(self): # wipe canvas and old timers before drawing the next view
+      for job in self.jobs:
+         self.root.after_cancel(job)
+      self.jobs = []
+      if self.entry:
+         self.entry.destroy()
+         self.entry = None
+      self.canvas.delete("all")
+      self.canvas.create_image(0, 0, image=self.background_photo, anchor="nw")
 
-   def clearScreen(self):
-      for widget in self.container.winfo_children():
-         widget.destroy()
-      self.fadeIn()
+   def text(self, x, y, content, size, colour=INK, anchor="w", thin=False, bold=False, **options):
+      font = (self.thin if thin else self.family, -size, "bold" if bold else "normal") # negative size means pixels
+      return self.canvas.create_text(x, y, text=content, font=font, fill=colour, anchor=anchor, **options)
 
-   def displayMenu(self): # Show the title and one button per difficulty level
-      self.clearScreen()
-      tk.Label(
-         self.container, text="Maths Quiz", bg=BG, fg=TEXT, font=(FONT, 28, "bold")
-      ).pack(pady=(20, 4))
-      tk.Frame(self.container, bg=ACCENT, width=90, height=3).pack()
-      tk.Label(
-         self.container,
-         text="Select a difficulty level",
-         bg=BG,
-         fg=MUTED,
-         font=(FONT, 12),
-      ).pack(pady=(14, 20))
-      for level in DIFFICULTY_RANGES:
-         base, hover = DIFFICULTY_COLOURS[level]
-         FlatButton(
-            self.container,
-            text=f"{level}: {DIFFICULTY_DESCRIPTIONS[level]}",
-            command=lambda lvl=level: self.startQuiz(lvl),
-            bg=base,
-            hover=hover,
-            width=34,
-         ).pack(pady=6)
+   def shape(self, box, fill, outline=None): # crop card area behind shape so transparency looks right
+      key = (box, fill, outline)
+      if key not in self.shapes:
+         x0, y0, x1, y1 = box
+         w, h = x1 - x0, y1 - y0
+         big = self.background.crop(box).resize((w * SCALE, h * SCALE)).convert("RGBA")
+         layer = Image.new("RGBA", big.size, (0, 0, 0, 0))
+         ImageDraw.Draw(layer).rounded_rectangle(
+            (0, 0, w * SCALE - 1, h * SCALE - 1), h * SCALE // 2,
+            fill=fill, outline=outline, width=SCALE)
+         big.alpha_composite(layer)
+         self.shapes[key] = ImageTk.PhotoImage(big.resize((w, h), Image.LANCZOS))
+      return self.shapes[key]
 
-   def startQuiz(self, difficulty): # Reset score and question count, then start the first question
+   def pill(self, label):
+      box = (290, 89, 396, 121)
+      self.canvas.create_image(box[0], box[1], anchor="nw",
+                               image=self.shape(box, (30, 15, 70, 55), (30, 15, 70, 110)))
+      self.text(343, 105, label, 14, anchor="center")
+
+   def button(self, box, command, tag): # clickable canvas area with hover highlight
+      normal = self.shape(box, (30, 15, 70, 45))
+      hover = self.shape(box, (30, 15, 70, 90))
+      item = self.canvas.create_image(box[0], box[1], anchor="nw", image=normal, tags=tag)
+      self.canvas.tag_bind(tag, "<Enter>", lambda e: (self.canvas.itemconfig(item, image=hover),
+                                                     self.canvas.config(cursor="hand2")))
+      self.canvas.tag_bind(tag, "<Leave>", lambda e: (self.canvas.itemconfig(item, image=normal),
+                                                     self.canvas.config(cursor="")))
+      self.canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e: (self.canvas.config(cursor=""), command()))
+
+   def footer(self, title, subtitle):
+      self.text(66, 509, title, 44, bold=True)
+      self.text(66, 548, subtitle, 16, SOFT_INK)
+
+   def displayMenu(self):
+      self.locked = True
+      self.newScreen()
+      self.text(62, 138, "01", 96, thin=True)
+      self.pill("Maths")
+      for index, level in enumerate(DIFFICULTY_RANGES): # stack difficulty buttons down the card
+         y = 222 + index * 72
+         tag = f"level{index}"
+         self.button((64, y, 396, y + 60), lambda lvl=level: self.startQuiz(lvl), tag)
+         self.text(90, y + 20, level, 18, bold=True, tags=tag)
+         self.text(90, y + 42, DIFFICULTY_DESCRIPTIONS[level].capitalize(), 13, SOFT_INK, tags=tag)
+         self.text(366, y + 30, "→", 22, anchor="center", tags=tag)
+      self.footer("Quiz", "Select a difficulty level")
+
+   def startQuiz(self, difficulty):
       self.difficulty = difficulty
       self.score = 0
       self.question_number = 0
-      self.buildQuizScreen()
       self.nextQuestion()
 
-   def buildQuizScreen(self): # Create the header, progress bar, problem card, answer box, submit button and feedback label
-      self.clearScreen()
-      self.progress_current = 0.0
-      self.progress_target = 0.0
-      self.progress_running = False
-      header = tk.Frame(self.container, bg=BG)
-      header.pack(fill="x", pady=(0, 8))
-      self.header_label = tk.Label(
-         header, bg=BG, fg=MUTED, font=(FONT, 11)
-      )
-      self.header_label.pack(side="left")
-      self.score_label = tk.Label(
-         header, bg=CARD, fg=ACCENT, font=(FONT, 11, "bold"), padx=12, pady=3
-      )
-      self.score_label.pack(side="right")
-      self.progress = tk.Canvas(
-         self.container, width=PROGRESS_W, height=8, bg=CARD, highlightthickness=0
-      )
-      self.progress.pack(pady=(0, 18))
-      self.progress_fill = self.progress.create_rectangle(
-         0, 0, 0, 8, fill=ACCENT, width=0
-      )
-      card = tk.Frame(self.container, bg=CARD, padx=30, pady=18)
-      card.pack(fill="x")
-      self.problem_label = tk.Label(
-         card, bg=CARD, fg=TEXT, font=(FONT, 36, "bold")
-      )
-      self.problem_label.pack()
-      self.entry_frame = tk.Frame(self.container, bg=BG)
-      self.entry_frame.pack(pady=18, padx=20)
-      tk.Label(
-         self.entry_frame, text="Your answer:", bg=BG, fg=MUTED, font=(FONT, 12)
-      ).pack(side="left", padx=(0, 10))
-      self.answer_entry = tk.Entry(
-         self.entry_frame,
-         width=10,
-         font=(FONT, 18),
-         justify="center",
-         bg=ENTRY_BG,
-         fg=TEXT,
-         insertbackground=TEXT,
-         disabledbackground=ENTRY_BG,
-         disabledforeground=TEXT,
-         relief="flat",
-         highlightthickness=2,
-         highlightbackground=ENTRY_BORDER,
-         highlightcolor=ACCENT,
-      )
-      self.answer_entry.pack(side="left")
-      self.answer_entry.bind("<Return>", lambda event: self.submitAnswer())
-      self.submit_button = FlatButton(
-         self.container,
-         text="Submit",
-         command=self.submitAnswer,
-         bg=ACCENT,
-         hover=ACCENT_HOVER,
-         width=18,
-      )
-      self.submit_button.pack(pady=4)
-      self.feedback_label = tk.Label(
-         self.container,
-         bg=BG,
-         fg=TEXT,
-         font=(FONT, 12),
-         wraplength=420,
-         height=2,
-      )
-      self.feedback_label.pack(pady=8)
-
-   def setProgress(self, fraction):
-      self.progress_target = PROGRESS_W * fraction
-      if not self.progress_running:
-         self.progress_running = True
-         self.stepProgress()
-
-   def stepProgress(self):
-      if not self.progress.winfo_exists():
-         self.progress_running = False
-         return
-      difference = self.progress_target - self.progress_current
-      if abs(difference) < 1:
-         self.progress_current = self.progress_target
-         self.progress_running = False
-      else:
-         self.progress_current += difference * 0.3
-         self.root.after(16, self.stepProgress)
-      self.progress.coords(self.progress_fill, 0, 0, self.progress_current, 8)
-
-   def setEntryColour(self, colour):
-      self.answer_entry.config(bg=colour, disabledbackground=colour)
-
-   def flashEntry(self, colour):
-      self.setEntryColour(colour)
-      self.root.after(350, self.resetEntryColour)
-
-   def resetEntryColour(self):
-      if self.answer_entry.winfo_exists():
-         self.setEntryColour(ENTRY_BG)
-
-   def shakeEntry(self, step=0): # Move the answer row left and right to show a wrong answer
-      offsets = [-10, 10, -8, 8, -5, 5, -2, 2, 0]
-      if not self.entry_frame.winfo_exists():
-         return
-      offset = offsets[step]
-      self.entry_frame.pack_configure(padx=(20 + offset, 20 - offset))
-      if step + 1 < len(offsets):
-         self.root.after(30, lambda: self.shakeEntry(step + 1))
-
-   def floatPoints(self, points): # Show the points earned floating upwards while fading out
-      label = tk.Label(
-         self.container, text=f"+{points}", bg=BG, fg=GREEN, font=(FONT, 22, "bold")
-      )
-      total_steps = 14
-      def animate(step=0):
-         if not label.winfo_exists():
-            return
-         t = step / total_steps
-         label.place(relx=0.86, y=170 - 50 * t, anchor="center")
-         label.config(fg=blend(GREEN, BG, t))
-         if step < total_steps:
-            self.root.after(30, lambda: animate(step + 1))
-         else:
-            label.destroy()
-      animate()
-
-   def nextQuestion(self): # Create a new problem, or show the results after the last question
+   def nextQuestion(self):
       self.question_number += 1
-      if self.question_number > TOTAL_QUESTIONS:
+      if self.question_number > TOTAL_QUESTIONS: # done all questions, go to results
          self.displayResults()
          return
       self.attempt = 1
       self.locked = False
-      self.num1 = randomInt(self.difficulty)
-      self.num2 = randomInt(self.difficulty)
-      self.operator = decideOperation()
-      if self.operator == "+": # Work out the correct answer for the chosen operation
-         self.correct_answer = self.num1 + self.num2
+      num1 = randomInt(self.difficulty)
+      num2 = randomInt(self.difficulty)
+      operator = decideOperation()
+      self.correct_answer = num1 + num2 if operator == "+" else num1 - num2
+      self.displayProblem(f"{num1} {operator} {num2}")
+
+   def displayProblem(self, problem):
+      self.newScreen()
+      self.text(62, 138, f"{self.question_number:02d}", 96, thin=True)
+      self.pill(self.difficulty)
+      self.score_item = self.text(396, 142, f"Score {self.score}", 14, SOFT_INK, anchor="e")
+      self.canvas.create_line(66, 196, 394, 196, fill="#8470cc", width=3, capstyle="round")
+      self.progress = self.canvas.create_line(66, 196, 66, 196, fill=INK, width=3, capstyle="round")
+      self.animateProgress(66 + 328 * (self.question_number - 1) / TOTAL_QUESTIONS,
+                           66 + 328 * self.question_number / TOTAL_QUESTIONS)
+      self.text(230, 262, problem, 52, anchor="center", thin=True)
+      box = (110, 318, 350, 374)
+      self.canvas.create_image(box[0], box[1], anchor="nw", image=self.shape(box, FIELD))
+      self.entry = tk.Entry(self.root, width=9, font=(self.family, -26), justify="center", bg=FIELD,
+                            fg=INK, insertbackground=INK, disabledbackground=FIELD,
+                            disabledforeground=INK, relief="flat", bd=0, highlightthickness=0)
+      self.entry_item = self.canvas.create_window(230, 346, window=self.entry)
+      self.entry.focus_set()
+      self.feedback = self.text(230, 410, "", 15, anchor="center", bold=True, width=320, justify="center")
+      self.button((342, 498, 394, 550), self.submitAnswer, "submit")
+      self.text(368, 523, "→", 24, anchor="center", tags="submit")
+      self.footer("Solve", "Type your answer, press Enter")
+
+   def animateProgress(self, current, target): # ease progress bar across
+      current += (target - current) * 0.25 if current < target - 1 else target - current
+      self.canvas.coords(self.progress, 66, 196, current, 196)
+      if current < target:
+         self.later(16, lambda: self.animateProgress(current, target))
+
+   def setFeedback(self, message, colour):
+      self.canvas.itemconfig(self.feedback, text=message, fill=colour)
+
+   def shakeEntry(self, step=0): # wiggle input box on wrong/bad entry
+      offsets = [-10, 10, -8, 8, -5, 5, -2, 2, 0]
+      self.canvas.coords(self.entry_item, 230 + offsets[step], 346)
+      if step + 1 < len(offsets):
+         self.later(30, lambda: self.shakeEntry(step + 1))
+
+   def floatPoints(self, points, step=0, item=None): # float +points up and fade it out
+      item = item or self.text(230, 300, f"+{points}", 24, GREEN, anchor="center", bold=True)
+      self.canvas.coords(item, 372, 340 - step * 4)
+      self.canvas.itemconfig(item, fill=blend(GREEN, "#ac97f7", step / 14))
+      if step < 14:
+         self.later(30, lambda: self.floatPoints(points, step + 1, item))
       else:
-         self.correct_answer = self.num1 - self.num2
-      self.displayProblem()
+         self.canvas.delete(item)
 
-   def displayProblem(self): # Update the labels, clear the answer box and move the progress bar
-      self.header_label.config(
-         text=f"Question {self.question_number} of {TOTAL_QUESTIONS}   |   {self.difficulty}"
-      )
-      self.score_label.config(text=f"Score: {self.score}")
-      self.problem_label.config(text=f"{self.num1} {self.operator} {self.num2} = ?")
-      self.feedback_label.config(text="")
-      self.answer_entry.config(state="normal")
-      self.resetEntryColour()
-      self.answer_entry.delete(0, tk.END)
-      self.answer_entry.focus_set()
-      self.submit_button.setEnabled(True)
-      self.setProgress((self.question_number - 1) / TOTAL_QUESTIONS)
-
-   def isCorrect(self, user_answer): # Return True if the player's answer matches the correct answer
+   def isCorrect(self, user_answer):
       return user_answer == self.correct_answer
 
-   def submitAnswer(self): # Check the answer and apply scoring rules
+   def submitAnswer(self):
       if self.locked:
          return
-      text = self.answer_entry.get().strip()
-      try: # Make sure the input is a whole number
-         user_answer = int(text)
-      except ValueError:
-         self.feedback_label.config(text="Please enter a whole number.", fg=AMBER)
+      try:
+         user_answer = int(self.entry.get().strip())
+      except ValueError: # catch non-integers like letters or blank
+         self.setFeedback("Please enter a whole number.", INK)
          self.shakeEntry()
          return
-      if self.isCorrect(user_answer): # Correct answer: 10 points on the first try, 5 on the second
+      if self.isCorrect(user_answer):
          points = POINTS_FIRST_ATTEMPT if self.attempt == 1 else POINTS_SECOND_ATTEMPT
          self.score += points
-         self.score_label.config(text=f"Score: {self.score}")
-         self.flashEntry("#2f5d45")
+         self.canvas.itemconfig(self.score_item, text=f"Score {self.score}")
          self.floatPoints(points)
          self.finishQuestion(f"✓ Correct! +{points} points.", GREEN)
-      elif self.attempt == 1: # First wrong answer: allow a second attempt
+      elif self.attempt == 1: # give them a second shot
          self.attempt = 2
-         self.answer_entry.delete(0, tk.END)
-         self.feedback_label.config(text="✗ Not quite. Try once more!", fg=RED)
-         self.flashEntry("#6b2f3d")
+         self.entry.delete(0, tk.END)
+         self.setFeedback("✗ Not quite. Try once more!", RED)
          self.shakeEntry()
-      else: # Second wrong answer: show the correct answer and move on
-         self.flashEntry("#6b2f3d")
+      else: # out of tries
          self.shakeEntry()
-         self.finishQuestion(
-            f"✗ Wrong. The correct answer was {self.correct_answer}.", RED
-         )
+         self.finishQuestion(f"✗ Wrong. The correct answer was {self.correct_answer}.", RED)
 
-   def finishQuestion(self, message, colour): # Lock input, show feedback, then move to the next question after a short delay
+   def finishQuestion(self, message, colour): # block more submits while showing result
       self.locked = True
-      self.submit_button.setEnabled(False)
-      self.answer_entry.config(state="disabled")
-      self.feedback_label.config(text=message, fg=colour)
-      self.setProgress(self.question_number / TOTAL_QUESTIONS)
-      self.root.after(FEEDBACK_DELAY_MS, self.nextQuestion)
+      self.entry.config(state="disabled")
+      self.setFeedback(message, colour)
+      self.later(FEEDBACK_DELAY_MS, self.nextQuestion)
 
-   def displayResults(self): # Show the final score out of 100, the grade and the play again buttons
-      self.clearScreen()
+   def displayResults(self):
+      self.locked = True
+      self.newScreen()
       grade = gradeFor(self.score)
-      maximum = TOTAL_QUESTIONS * POINTS_FIRST_ATTEMPT
-      self.confetti = tk.Canvas(self.container, bg=BG, highlightthickness=0)
-      self.confetti.place(x=0, y=0, relwidth=1, relheight=1)
-      tk.Label(
-         self.container, text="Quiz Complete!", bg=BG, fg=TEXT, font=(FONT, 24, "bold")
-      ).pack(pady=(20, 4))
-      tk.Frame(self.container, bg=ACCENT, width=90, height=3).pack()
-      self.result_score = tk.Label(
-         self.container, text=f"0 / {maximum}", bg=BG, fg=TEXT, font=(FONT, 40, "bold")
-      )
-      self.result_score.pack(pady=(22, 4))
-      self.result_grade = tk.Label(
-         self.container, text="", bg=BG, fg=GRADE_COLOURS[grade], font=(FONT, 30, "bold")
-      )
-      self.result_grade.pack(pady=4)
-      tk.Label(
-         self.container,
-         text="Would you like to play again?",
-         bg=BG,
-         fg=MUTED,
-         font=(FONT, 12),
-      ).pack(pady=(24, 10))
-      button_frame = tk.Frame(self.container, bg=BG)
-      button_frame.pack()
-      FlatButton(
-         button_frame,
-         text="Yes",
-         command=self.displayMenu,
-         bg=ACCENT,
-         hover=ACCENT_HOVER,
-         width=10,
-      ).pack(side="left", padx=8)
-      FlatButton(
-         button_frame,
-         text="No",
-         command=self.root.destroy,
-         bg=ENTRY_BORDER,
-         hover="#585878",
-         fg=TEXT,
-         width=10,
-      ).pack(side="left", padx=8)
-      self.countUp(0, grade, maximum)
+      self.result_score = self.text(62, 138, "00", 96, thin=True)
+      self.pill(f"Grade {grade}")
+      self.text(66, 206, f"out of {TOTAL_QUESTIONS * POINTS_FIRST_ATTEMPT} points", 16, SOFT_INK)
+      self.text(66, 300, "Would you like to play again?", 18)
+      for x, label, command, tag in ((66, "Yes", self.displayMenu, "yes"), (204, "No", self.root.destroy, "no")):
+         self.button((x, 328, x + 124, 378), command, tag)
+         self.text(x + 62, 353, label, 16, anchor="center", bold=True, tags=tag)
+      self.footer("Done", f"{self.difficulty} quiz complete")
+      self.countUp(0, grade)
 
-   def countUp(self, shown, grade, maximum): # Animate the score counting up from 0
-      if not self.result_score.winfo_exists():
-         return
+   def countUp(self, shown, grade): # roll score up to final value
       shown = min(self.score, shown + max(1, self.score // 30))
-      self.result_score.config(text=f"{shown} / {maximum}")
+      self.canvas.itemconfig(self.result_score, text=f"{shown:02d}")
       if shown < self.score:
-         self.root.after(25, lambda: self.countUp(shown, grade, maximum))
-      else:
-         self.result_grade.config(text=f"Grade: {grade}")
-         if grade == "A+":
-            self.launchConfetti()
+         self.later(25, lambda: self.countUp(shown, grade))
+      elif grade == "A+": # confetti only for top grade
+         self.launchConfetti()
 
-   def launchConfetti(self): # Create falling confetti pieces and animate them
-      width = WINDOW_W - 40
+   def launchConfetti(self): # drop rectangles down and clean them up after
       pieces = []
       for _ in range(60):
-         x = random.randint(0, width)
-         y = random.randint(-200, -10)
-         size = random.randint(5, 9)
-         item = self.confetti.create_rectangle(
-            x, y, x + size, y + size, fill=random.choice(CONFETTI_COLOURS), width=0
-         )
-         pieces.append((item, random.uniform(3, 7), random.uniform(-1.5, 1.5)))
+         x, y, size = random.randint(40, 410), random.randint(-200, -10), random.randint(5, 9)
+         item = self.canvas.create_rectangle(x, y, x + size, y + size,
+                                             fill=random.choice(CONFETTI_COLOURS), width=0)
+         pieces.append((item, random.uniform(5, 10), random.uniform(-1.5, 1.5)))
       def fall(frame=0):
-         if not self.confetti.winfo_exists():
-            return
          for item, speed, drift in pieces:
-            self.confetti.move(item, drift, speed)
-         if frame < 70:
-            self.root.after(30, lambda: fall(frame + 1))
+            self.canvas.move(item, drift, speed)
+         if frame < 90:
+            self.later(30, lambda: fall(frame + 1))
          else:
-            self.confetti.delete("all")
+            for item, _, _ in pieces:
+               self.canvas.delete(item)
       fall()
 
-def main(): # Create the window and start the app
+def main():
    root = tk.Tk()
    MathsQuiz(root)
    root.mainloop()
 
-if __name__ == "__main__": # Run the quiz only when this file is executed directly
+if __name__ == "__main__":
    main()
