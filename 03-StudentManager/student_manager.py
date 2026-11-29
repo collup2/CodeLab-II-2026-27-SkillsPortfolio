@@ -1,44 +1,39 @@
 import os
 import tkinter as tk
 from dataclasses import dataclass
+from tkinter import font as tkfont
 from tkinter import messagebox
 
-DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studentMarks.txt") # Look for studentMarks.txt in the same folder as this script
+from PIL import Image, ImageDraw, ImageFilter, ImageTk # needs pillow installed
 
-MAX_COURSEWORK = 60 # Marks available: three coursework marks out of 20 plus an exam out of 100
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studentMarks.txt") # marks file sits next to this script
+
+MAX_COURSEWORK = 60 # 3 coursework marks out of 20 + 100-mark exam = 160 total
 MAX_EXAM = 100
 MAX_TOTAL = MAX_COURSEWORK + MAX_EXAM
 
-WINDOW_W = 940
-WINDOW_H = 580
+WINDOW_W = 1000
+WINDOW_H = 620
+CARD_BOX = (30, 48, 970, 590) # main card edges
+PANEL_BOX = (330, 78, 940, 560) # lighter panel on the right for results
+SCALE = 3 # draw bigger then shrink so edges aren't jagged
 
-BG = "#1e1e2e" # Colour palette used across the whole interface
-CARD = "#2a2a3d"
-OUTPUT_BG = "#181825"
-ENTRY_BG = "#33334d"
-ENTRY_BORDER = "#44445f"
-TEXT = "#e6e6f0"
-MUTED = "#9aa0b8"
-ACCENT = "#7aa2f7"
-ACCENT_HOVER = "#93b4ff"
-GREEN = "#7ed99b"
-RED = "#f7768e"
-AMBER = "#e0af68"
-GREY = "#44445f"
-GREY_HOVER = "#585878"
+BG = "#0b0b0d" # main colours
+CARD_TOP = "#c6b8fc"
+CARD_BOTTOM = "#8d6ff1"
+PANEL = "#e6dfff"
+INK = "#0e0b16"
+SOFT_INK = "#2f2550"
 
-FONT = "Helvetica"
-MONO = "Courier"
-
-GRADE_COLOURS = { # Colour of each grade in the output
-   "A": GREEN,
-   "B": GREEN,
-   "C": AMBER,
-   "D": AMBER,
-   "F": RED,
+GRADE_COLOURS = {
+   "A": "#0b5c33",
+   "B": "#0b5c33",
+   "C": "#7a4a00",
+   "D": "#7a4a00",
+   "F": "#8c0f2c",
 }
 
-@dataclass # One student's record, with total, percentage and grade calculated from the marks
+@dataclass
 class Student:
    code: str
    name: str
@@ -54,11 +49,11 @@ class Student:
       return self.coursework + self.exam
 
    @property
-   def percentage(self): # Overall percentage out of the 160 total marks
+   def percentage(self): # out of 160 total marks
       return self.total / MAX_TOTAL * 100
 
    @property
-   def grade(self): # A is 70 and above, B is 60 to 69, C is 50 to 59, D is 40 to 49, F is below 40
+   def grade(self): # grade boundaries: A 70+, B 60+, C 50+, D 40+, else F
       pct = self.percentage
       if pct >= 70:
          return "A"
@@ -70,7 +65,7 @@ class Student:
          return "D"
       return "F"
 
-   def details(self): # Labels and values used when showing one student's record
+   def details(self):
       return [
          ("Name", self.name),
          ("Student ID", self.code),
@@ -81,169 +76,149 @@ class Student:
          ("Grade", self.grade),
       ]
 
-def loadStudents(path): # Read the marks file and return the students plus any warnings about bad lines
+def loadStudents(path): # parse studentMarks.txt and collect warnings for bad rows
    students = []
    warnings = []
    with open(path, "r", encoding="utf-8") as file:
-      lines = [line.strip() for line in file if line.strip()] # Read all non blank lines
+      lines = [line.strip() for line in file if line.strip()]
    if not lines:
       raise ValueError("The file is empty.")
-   try: # The first line gives the number of students
+   try: # first line is expected to be the student count
       declared_count = int(lines[0])
    except ValueError:
       raise ValueError("First line must be the number of students.")
-   for line_number, line in enumerate(lines[1:], start=2): # Read each student line, starting after the header line
+   for line_number, line in enumerate(lines[1:], start=2):
       parts = [part.strip() for part in line.split(",")]
-      if len(parts) != 6: # Each line needs a code, a name, three coursework marks and an exam mark
+      if len(parts) != 6: # skip malformed lines instead of crashing
          warnings.append(f"Line {line_number}: expected 6 fields, skipped.")
          continue
       try:
-         marks = [int(parts[2]), int(parts[3]), int(parts[4])] # Marks must be whole numbers; bad lines are skipped with a warning
+         marks = [int(parts[2]), int(parts[3]), int(parts[4])]
          exam = int(parts[5])
       except ValueError:
          warnings.append(f"Line {line_number}: marks must be numbers, skipped.")
          continue
       students.append(Student(parts[0], parts[1], marks, exam))
-   if len(students) != declared_count: # Warn if the header count does not match the number of students loaded
+   if len(students) != declared_count: # header count mismatch isn't fatal, just warn
       warnings.append(
          f"Header says {declared_count} students but {len(students)} were loaded."
       )
    return students, warnings
 
-class FlatButton(tk.Label): # Custom button built from a Label so colours and hover work on every operating system
+def blend(colour_a, colour_b, t): # mix two hex colours based on t (0 to 1)
+   a = [int(colour_a[i:i + 2], 16) for i in (1, 3, 5)]
+   b = [int(colour_b[i:i + 2], 16) for i in (1, 3, 5)]
+   return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(a, b))
 
-   def __init__(self, parent, text, command, bg, hover, fg=BG, width=24):
-      super().__init__(
-         parent,
-         text=text,
-         bg=bg,
-         fg=fg,
-         width=width,
-         pady=8,
-         font=(FONT, 11, "bold"),
-         cursor="hand2",
-      )
-      self.command = command
-      self.base = bg
-      self.hover = hover
-      self.bind("<Enter>", lambda event: self.config(bg=self.hover))
-      self.bind("<Leave>", lambda event: self.config(bg=self.base))
-      self.bind("<ButtonRelease-1>", lambda event: self.command())
+def roundedMask(size, box, radius):
+   mask = Image.new("L", size, 0)
+   ImageDraw.Draw(mask).rounded_rectangle([v * SCALE for v in box], radius * SCALE, fill=255)
+   return mask
+
+def makeBackground(): # build dark backdrop, glow, card gradient and results panel
+   size = (WINDOW_W * SCALE, WINDOW_H * SCALE)
+   glow = Image.new("RGB", (WINDOW_W, WINDOW_H), BG)
+   ImageDraw.Draw(glow).ellipse((-130, 100, 110, 400), fill="#2a2145")
+   image = glow.filter(ImageFilter.GaussianBlur(60)).resize(size)
+   left, top, right, bottom = CARD_BOX
+   back = (left + 16, top - 18, right - 16, top + 80)
+   image.paste(Image.new("RGB", size, "#7c68b8"), (0, 0), roundedMask(size, back, 26))
+   card = Image.new("RGB", size, CARD_TOP)
+   draw = ImageDraw.Draw(card)
+   for y in range(size[1]):
+      t = min(1, max(0, (y / SCALE - top) / (bottom - top)))
+      draw.line([(0, y), (size[0], y)], fill=blend(CARD_TOP, CARD_BOTTOM, t))
+   image.paste(card, (0, 0), roundedMask(size, CARD_BOX, 30))
+   image.paste(Image.new("RGB", size, PANEL), (0, 0), roundedMask(size, PANEL_BOX, 22))
+   return image.resize((WINDOW_W, WINDOW_H), Image.LANCZOS)
 
 class StudentManagerApp:
 
    def __init__(self, root, students):
       self.root = root
       self.students = students
+      self.images = []
       self.root.title("Student Manager")
-      self.root.configure(bg=BG)
-      self.centreWindow()
-      menu_frame = tk.Frame(self.root, bg=CARD, padx=16, pady=16) # Left side: menu buttons and search box
-      menu_frame.pack(side="left", fill="y")
-      tk.Label(
-         menu_frame, text="Student Manager", bg=CARD, fg=TEXT, font=(FONT, 18, "bold")
-      ).pack(pady=(4, 4))
-      tk.Frame(menu_frame, bg=ACCENT, width=80, height=3).pack(pady=(0, 18))
-      FlatButton(
-         menu_frame,
-         text="1. View all students",
-         command=self.showAll,
-         bg=ACCENT,
-         hover=ACCENT_HOVER,
-      ).pack(pady=5)
-      tk.Label(
-         menu_frame,
-         text="2. Find a student by name or ID",
-         bg=CARD,
-         fg=MUTED,
-         font=(FONT, 10),
-      ).pack(pady=(18, 4))
-      self.search_entry = tk.Entry( # Entry box for searching by name or ID
-         menu_frame,
-         width=26,
-         font=(FONT, 12),
-         bg=ENTRY_BG,
-         fg=TEXT,
-         insertbackground=TEXT,
-         relief="flat",
-         highlightthickness=2,
-         highlightbackground=ENTRY_BORDER,
-         highlightcolor=ACCENT,
-      )
-      self.search_entry.pack(pady=4, ipady=4)
+      self.root.resizable(False, False)
+      x = (root.winfo_screenwidth() - WINDOW_W) // 2 # centre window on screen
+      y = max(0, (root.winfo_screenheight() - WINDOW_H) // 2 - 30)
+      self.root.geometry(f"{WINDOW_W}x{WINDOW_H}+{x}+{y}")
+      self.canvas = tk.Canvas(root, width=WINDOW_W, height=WINDOW_H, bg=BG, highlightthickness=0)
+      self.canvas.pack()
+      families = set(tkfont.families(root))
+      self.family = next((f for f in ("Inter", "Segoe UI", "Helvetica Neue") if f in families), "Helvetica")
+      mono = next((f for f in ("Cascadia Mono", "Consolas", "DejaVu Sans Mono") if f in families), "Courier")
+      self.background = makeBackground()
+      self.images.append(ImageTk.PhotoImage(self.background))
+      self.canvas.create_image(0, 0, image=self.images[0], anchor="nw")
+      self.text(56, 106, "Students", 44, style="bold") # left column: title, buttons and search input
+      self.text(58, 142, "Student Manager", 16, SOFT_INK)
+      self.button((56, 174, 304, 220), "1. View all students", self.showAll, "all")
+      self.text(60, 250, "2. Find a student by name or ID", 13, SOFT_INK)
+      self.canvas.create_image(56, 266, anchor="nw", image=self.shape((56, 266, 304, 312), PANEL))
+      self.search_entry = tk.Entry(root, font=(self.family, -16), bg=PANEL, fg=INK,
+                                   insertbackground=INK, relief="flat", bd=0, highlightthickness=0)
+      self.canvas.create_window(74, 289, window=self.search_entry, anchor="w", width=212)
       self.search_entry.bind("<Return>", lambda event: self.showIndividual())
-      FlatButton(
-         menu_frame,
-         text="Search",
-         command=self.showIndividual,
-         bg=ACCENT,
-         hover=ACCENT_HOVER,
-      ).pack(pady=5)
-      FlatButton(
-         menu_frame,
-         text="3. Highest total score",
-         command=self.showHighest,
-         bg=GREEN,
-         hover="#9be8b3",
-      ).pack(pady=(18, 5))
-      FlatButton(
-         menu_frame,
-         text="4. Lowest total score",
-         command=self.showLowest,
-         bg=AMBER,
-         hover="#f0c27f",
-      ).pack(pady=5)
-      FlatButton(
-         menu_frame,
-         text="Quit",
-         command=self.root.destroy,
-         bg=GREY,
-         hover=GREY_HOVER,
-         fg=TEXT,
-      ).pack(side="bottom", pady=4)
-      output_frame = tk.Frame(self.root, bg=BG, padx=14, pady=14)
-      output_frame.pack(side="right", fill="both", expand=True)
-      scrollbar = tk.Scrollbar(output_frame)
-      scrollbar.pack(side="right", fill="y")
-      self.output = tk.Text( # Read only text box that displays all results
-         output_frame,
-         wrap="none",
-         font=(MONO, 11),
-         bg=OUTPUT_BG,
-         fg=TEXT,
-         relief="flat",
-         padx=14,
-         pady=12,
-         state="disabled",
-         yscrollcommand=scrollbar.set,
-      )
-      self.output.pack(side="left", fill="both", expand=True)
-      scrollbar.config(command=self.output.yview)
-      self.output.tag_config("heading", foreground=ACCENT, font=(MONO, 11, "bold"))
-      self.output.tag_config("muted", foreground=MUTED)
+      self.button((56, 320, 304, 366), "Search", self.showIndividual, "search")
+      self.button((56, 396, 304, 442), "3. Highest total score", self.showHighest, "high")
+      self.button((56, 450, 304, 496), "4. Lowest total score", self.showLowest, "low")
+      self.button((56, 514, 304, 560), "Quit", self.root.destroy, "quit")
+      self.output = tk.Text(root, wrap="none", font=(mono, -13), bg=PANEL, fg=INK, relief="flat",
+                            bd=0, highlightthickness=0, spacing1=3, spacing3=3, cursor="arrow",
+                            state="disabled", yscrollcommand=self.moveThumb) # locked except while updating text
+      self.canvas.create_window(346, 94, window=self.output, anchor="nw", width=570, height=450)
+      self.thumb = self.canvas.create_line(928, 98, 928, 540, fill="#8470cc", width=5,
+                                           capstyle="round", state="hidden")
+      self.canvas.tag_bind(self.thumb, "<B1-Motion>",
+                           lambda e: self.output.yview_moveto((e.y - 98) / 442))
+      self.output.tag_config("heading", foreground=SOFT_INK, font=(mono, -13, "bold"))
+      self.output.tag_config("muted", foreground="#5b4d87")
       for grade, colour in GRADE_COLOURS.items():
-         self.output.tag_config(f"grade{grade}", foreground=colour, font=(MONO, 11, "bold"))
+         self.output.tag_config(f"grade{grade}", foreground=colour, font=(mono, -13, "bold"))
       self.clear()
       self.write("Select an option from the menu.", "muted")
       self.lock()
-      self.fadeWindow()
 
-   def centreWindow(self):
-      self.root.update_idletasks()
-      x = (self.root.winfo_screenwidth() - WINDOW_W) // 2
-      y = (self.root.winfo_screenheight() - WINDOW_H) // 2
-      self.root.geometry(f"{WINDOW_W}x{WINDOW_H}+{x}+{y}")
+   def text(self, x, y, content, size, colour=INK, anchor="w", style="normal", **options):
+      font = (self.family, -size, style) # negative size means pixels
+      return self.canvas.create_text(x, y, text=content, font=font, fill=colour, anchor=anchor, **options)
 
-   def fadeWindow(self, step=0):
-      alpha = min(1.0, step / 8)
-      try:
-         self.root.attributes("-alpha", alpha)
-      except tk.TclError:
-         return
-      if alpha < 1.0:
-         self.root.after(20, lambda: self.fadeWindow(step + 1))
+   def shape(self, box, fill, outline=None): # crop card behind shape so transparency blends cleanly
+      x0, y0, x1, y1 = box
+      w, h = x1 - x0, y1 - y0
+      big = self.background.crop(box).resize((w * SCALE, h * SCALE)).convert("RGBA")
+      layer = Image.new("RGBA", big.size, (0, 0, 0, 0))
+      ImageDraw.Draw(layer).rounded_rectangle(
+         (0, 0, w * SCALE - 1, h * SCALE - 1), h * SCALE // 2, fill=fill, outline=outline, width=SCALE)
+      big.alpha_composite(layer)
+      image = ImageTk.PhotoImage(big.resize((w, h), Image.LANCZOS))
+      self.images.append(image) # keep reference or tk garbage-collects the image
+      return image
 
-   def clear(self): # The output box is read only, so unlock it before changing the text and lock it afterwards
+   def pill(self, box, label):
+      self.canvas.create_image(box[0], box[1], anchor="nw",
+                               image=self.shape(box, (30, 15, 70, 55), (30, 15, 70, 110)))
+      self.text((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, label, 14, anchor="center")
+
+   def button(self, box, label, command, tag): # rounded button on canvas with hover state
+      normal = self.shape(box, (30, 15, 70, 45))
+      hover = self.shape(box, (30, 15, 70, 90))
+      item = self.canvas.create_image(box[0], box[1], anchor="nw", image=normal, tags=tag)
+      self.text((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, label, 15,
+                anchor="center", style="bold", tags=tag)
+      self.canvas.tag_bind(tag, "<Enter>", lambda e: (self.canvas.itemconfig(item, image=hover),
+                                                     self.canvas.config(cursor="hand2")))
+      self.canvas.tag_bind(tag, "<Leave>", lambda e: (self.canvas.itemconfig(item, image=normal),
+                                                     self.canvas.config(cursor="")))
+      self.canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e: command())
+
+   def moveThumb(self, first, last): # hide custom scrollbar thumb when everything fits
+      first, last = float(first), float(last)
+      self.canvas.coords(self.thumb, 928, 98 + 442 * first, 928, 98 + 442 * last)
+      self.canvas.itemconfig(self.thumb, state="hidden" if last - first >= 1 else "normal")
+
+   def clear(self):
       self.output.config(state="normal")
       self.output.delete("1.0", tk.END)
 
@@ -253,16 +228,16 @@ class StudentManagerApp:
    def lock(self):
       self.output.config(state="disabled")
 
-   def writeStudent(self, student): # Write one student's full record, colouring the grade
+   def writeStudent(self, student):
       for label, value in student.details():
          self.write(f"{label:<22}", "muted")
          tag = f"grade{value}" if label == "Grade" else None
          self.write(f"{value}\n", tag)
       self.write("\n")
 
-   def showAll(self): # Show every student in a table, with the class size and average percentage
+   def showAll(self):
       self.clear()
-      header = f"{'ID':<8}{'Name':<22}{'Coursework':>12}{'Exam':>9}{'Overall %':>11}  Grade\n" # Table header; column widths must match the row formatting below
+      header = f"{'ID':<8}{'Name':<22}{'Coursework':>12}{'Exam':>9}{'Overall %':>11}  Grade\n" # keep widths aligned with row format
       line = "─" * 69 + "\n"
       self.write(header, "heading")
       self.write(line, "muted")
@@ -275,7 +250,7 @@ class StudentManagerApp:
          )
          self.write(row)
          self.write(f"{s.grade}\n", f"grade{s.grade}")
-      average = sum(s.percentage for s in self.students) / len(self.students) # Average of every student's overall percentage
+      average = sum(s.percentage for s in self.students) / len(self.students)
       self.write(line, "muted")
       self.write(f"{'Total students in class':<26}", "muted")
       self.write(f"{len(self.students)}\n")
@@ -283,13 +258,13 @@ class StudentManagerApp:
       self.write(f"{average:.1f}%\n")
       self.lock()
 
-   def showIndividual(self): # Search by ID or name and show every matching record
+   def showIndividual(self):
       typed = self.search_entry.get().strip()
       query = typed.lower()
       if not query:
          messagebox.showwarning("Search", "Please enter a student name or ID.")
          return
-      matches = [ # Match the ID exactly, or the name as a partial match ignoring case
+      matches = [ # exact ID match or case-insensitive substring on name
          s for s in self.students if query == s.code.lower() or query in s.name.lower()
       ]
       self.clear()
@@ -299,7 +274,7 @@ class StudentManagerApp:
          self.writeStudent(s)
       self.lock()
 
-   def showExtreme(self, title, pick, key): # Show every student matching the best or worst total, so ties appear together
+   def showExtreme(self, title, pick, key): # collect all tied students at the min/max score
       target = key(pick(self.students, key=key))
       winners = [s for s in self.students if key(s) == target]
       self.clear()
@@ -314,10 +289,10 @@ class StudentManagerApp:
    def showLowest(self):
       self.showExtreme("Student with the lowest total score", min, lambda s: s.total)
 
-def main(): # Load the data, then create the window and start the app
+def main():
    root = tk.Tk()
    root.withdraw()
-   try: # Load the data file; show an error and exit if it is missing or invalid
+   try: # load data first so we don't flash an empty window on error
       students, warnings = loadStudents(DATA_FILE)
    except FileNotFoundError:
       messagebox.showerror("File not found", f"Could not find:\n{DATA_FILE}")
@@ -327,15 +302,15 @@ def main(): # Load the data, then create the window and start the app
       messagebox.showerror("Invalid file", str(error))
       root.destroy()
       return
-   if not students: # Stop if no valid student records were loaded
+   if not students:
       messagebox.showerror("No data", "No valid student records were found.")
       root.destroy()
       return
-   if warnings: # Warn about any skipped lines but still open the app
+   if warnings:
       messagebox.showwarning("Warnings while loading", "\n".join(warnings))
    StudentManagerApp(root, students)
    root.deiconify()
    root.mainloop()
 
-if __name__ == "__main__": # Run the app only when this file is executed directly
+if __name__ == "__main__":
    main()
